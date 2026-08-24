@@ -1,0 +1,165 @@
+import { Container, getContainer } from '@cloudflare/containers';
+
+/**
+ * The rate limiting binding. Not described by @cloudflare/workers-types, so it is spelled out
+ * here rather than cast away at the call site.
+ */
+interface RateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+export interface Env {
+  PROTOC: DurableObjectNamespace<ProtocContainer>;
+  RATE_LIMIT: RateLimiter;
+}
+
+export class ProtocContainer extends Container<Env> {
+  defaultPort = 8080;
+  /** Long enough that a session of edits stays warm; short enough that an idle day bills nothing. */
+  sleepAfter = '2m';
+  /** protoc resolves every import from the request or from its own bundled well-known types. */
+  enableInternet = false;
+}
+
+/**
+ * One named instance serves everything. The work is stateless, so the name is arbitrary — but
+ * pinning it means one warm container rather than several, which is what the billing rewards.
+ * If throughput ever matters more than cost, this is a `getRandom(env.PROTOC, n)` away.
+ */
+const INSTANCE = 'protoc';
+
+/** Generous next to a hand-written schema, and the same cap the container enforces for itself. */
+const MAX_BODY_BYTES = 1 << 20;
+
+const ALLOWED_ORIGINS = new Set([
+  'https://protobuf-net.dev',
+  'https://www.protobuf-net.dev',
+  'https://protobuf-net.github.io',
+]);
+
+/** Vite serves the site on :5180 in development, but the port is not worth being precious about. */
+const LOCALHOST = /^http:\/\/localhost:\d+$/;
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const cors = corsHeaders(request.headers.get('origin'));
+    const url = new URL(request.url);
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: cors });
+    }
+    if (url.pathname === '/' && request.method === 'GET') {
+      return describe(request, cors);
+    }
+    if (url.pathname !== '/generate') {
+      return problem(404, 'not found: only POST /generate exists here', cors);
+    }
+    if (request.method !== 'POST') {
+      return problem(405, 'POST only', cors);
+    }
+
+    const declared = Number(request.headers.get('content-length') ?? '0');
+    if (declared > MAX_BODY_BYTES) {
+      return problem(413, 'that schema is larger than this service accepts', cors);
+    }
+
+    // Keyed on the caller, not the path: the point is to stop one client monopolising the single
+    // container instance, and every request lands on the same path anyway.
+    const { success } = await env.RATE_LIMIT.limit({
+      key: request.headers.get('cf-connecting-ip') ?? 'anonymous',
+    });
+    if (!success) {
+      return problem(429, 'too many requests — wait a moment and try again', cors);
+    }
+
+    const body = await request.text();
+    if (body.length > MAX_BODY_BYTES) {
+      return problem(413, 'that schema is larger than this service accepts', cors);
+    }
+
+    let response: Response;
+    try {
+      response = await getContainer(env.PROTOC, INSTANCE).fetch(
+        new Request('http://protocd/generate', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        }),
+      );
+    } catch (error) {
+      // A container that will not start is this service's problem, not the caller's schema
+      return problem(502, `the protoc service is unavailable: ${String(error)}`, cors);
+    }
+
+    const result = new Response(response.body, response);
+    for (const [name, value] of Object.entries(cors)) result.headers.set(name, value);
+    result.headers.set('cache-control', 'no-store');
+    return result;
+  },
+} satisfies ExportedHandler<Env>;
+
+function corsHeaders(origin: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    'access-control-allow-methods': 'POST, GET, OPTIONS',
+    'access-control-allow-headers': 'content-type',
+    'access-control-max-age': '86400',
+    vary: 'origin',
+  };
+  // No origin at all is curl or another server; CORS has nothing to say about those, and the
+  // request is served either way.
+  if (origin && (ALLOWED_ORIGINS.has(origin) || LOCALHOST.test(origin))) {
+    headers['access-control-allow-origin'] = origin;
+  }
+  return headers;
+}
+
+/** Errors carry the same shape as a generate response, so one client path handles both. */
+function problem(status: number, message: string, cors: Record<string, string>): Response {
+  return json(status, { files: [], errors: [], exception: message }, cors);
+}
+
+function json(status: number, body: unknown, cors: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+  });
+}
+
+/**
+ * Somebody will type the hostname into a browser; tell them what it is. Served from the Worker
+ * rather than the container, so idle curiosity does not pay for a cold start.
+ */
+function describe(request: Request, cors: Record<string, string>): Response {
+  const summary = {
+    service: 'protoc.protobuf-net.dev',
+    describes: 'runs protoc for the language targets protobuf-net cannot generate in the browser',
+    site: 'https://protobuf-net.dev',
+    source: 'https://github.com/protobuf-net/protoc.protobuf-net.dev',
+    endpoint: {
+      method: 'POST',
+      path: '/generate',
+      body: { language: 'cpp', files: { 'my.proto': '…' }, entry: ['my.proto'] },
+      languages: ['cpp', 'csharp', 'java', 'kotlin', 'objc', 'php', 'python', 'ruby'],
+    },
+  };
+
+  if (!request.headers.get('accept')?.includes('text/html')) {
+    return json(200, summary, cors);
+  }
+  return new Response(
+    `<!doctype html><meta charset="utf-8"><title>protoc.protobuf-net.dev</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:6rem auto;max-width:42rem;padding:0 1rem}
+code,pre{font-family:ui-monospace,monospace}pre{background:#f4f4f5;padding:1rem;overflow:auto}
+@media(prefers-color-scheme:dark){body{background:#18181b;color:#e4e4e7}pre{background:#27272a}a{color:#7dd3fc}}</style>
+<h1>protoc.protobuf-net.dev</h1>
+<p>This host runs <code>protoc</code> for <a href="https://protobuf-net.dev">protobuf-net.dev</a> — the
+language targets Google's compiler provides and protobuf-net does not. C# and VB.NET are generated in
+the browser and never come near this service.</p>
+<pre>curl -s https://protoc.protobuf-net.dev/generate \\
+  -H 'content-type: application/json' \\
+  -d '{"language":"python","files":{"my.proto":"syntax=\\"proto3\\"; message P { string name = 1; }"},"entry":["my.proto"]}'</pre>
+<p>Languages: ${summary.endpoint.languages.join(', ')}.
+Source: <a href="${summary.source}">github.com/protobuf-net/protoc.protobuf-net.dev</a>.</p>`,
+    { status: 200, headers: { ...cors, 'content-type': 'text/html; charset=utf-8' } },
+  );
+}
