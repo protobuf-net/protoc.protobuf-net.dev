@@ -45,85 +45,100 @@ const ALLOWED_ORIGINS = new Set([
 /** Vite serves the site on :5180 in development, but the port is not worth being precious about. */
 const LOCALHOST = /^http:\/\/localhost:\d+$/;
 
-/** This host supports one site; there is nothing here worth indexing or crawling. */
+/**
+ * This host supports one site; there is nothing here worth indexing or crawling.
+ *
+ * The header carries this, not robots.txt. Cloudflare's managed robots.txt prepends its own
+ * `User-agent: *` group allowing everything, and a crawler merging two matching groups takes the
+ * least restrictive rule — so the file below asks for something it cannot get on this zone.
+ * `noindex` is the stronger instruction anyway: `Disallow` only asks a crawler not to fetch, and a
+ * URL nobody fetches can still be indexed from a link to it.
+ */
 const QUIET = { 'x-robots-tag': 'noindex, nofollow' };
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const cors = corsHeaders(request.headers.get('origin'));
-    const url = new URL(request.url);
-
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: cors });
-    }
-    if (url.pathname === '/' && request.method === 'GET') {
-      return describe(request, cors);
-    }
-    // Browsers ask for /favicon.ico whether or not anything links to one, so answering is simply
-    // tidier than a 404 in the logs. The content type is what a browser goes on, not the
-    // extension, so one SVG serves both names.
-    if (url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg') {
-      return new Response(MARK_SVG, {
-        status: 200,
-        headers: {
-          ...cors,
-          'content-type': 'image/svg+xml',
-          'cache-control': 'public, max-age=86400',
-        },
-      });
-    }
-    if (url.pathname === '/robots.txt') {
-      return new Response('User-agent: *\nDisallow: /\n', {
-        status: 200,
-        headers: { ...cors, ...QUIET, 'content-type': 'text/plain; charset=utf-8' },
-      });
-    }
-    if (url.pathname !== '/generate') {
-      return problem(404, 'not found: only POST /generate exists here', cors);
-    }
-    if (request.method !== 'POST') {
-      return problem(405, 'POST only', cors);
-    }
-
-    const declared = Number(request.headers.get('content-length') ?? '0');
-    if (declared > MAX_BODY_BYTES) {
-      return problem(413, 'that schema is larger than this service accepts', cors);
-    }
-
-    // Keyed on the caller, not the path: the point is to stop one client monopolising the single
-    // container instance, and every request lands on the same path anyway.
-    const { success } = await env.RATE_LIMIT.limit({
-      key: request.headers.get('cf-connecting-ip') ?? 'anonymous',
-    });
-    if (!success) {
-      return problem(429, 'too many requests — wait a moment and try again', cors);
-    }
-
-    const body = await request.text();
-    if (body.length > MAX_BODY_BYTES) {
-      return problem(413, 'that schema is larger than this service accepts', cors);
-    }
-
-    let response: Response;
-    try {
-      response = await getContainer(env.PROTOC, INSTANCE).fetch(
-        new Request('http://protocd/generate', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body,
-        }),
-      );
-    } catch (error) {
-      // A container that will not start is this service's problem, not the caller's schema
-      return problem(502, `the protoc service is unavailable: ${String(error)}`, cors);
-    }
-
-    const result = new Response(response.body, response);
-    for (const [name, value] of Object.entries(cors)) result.headers.set(name, value);
-    result.headers.set('cache-control', 'no-store');
-    return result;
+    // applied here rather than per route, so a route added later cannot quietly omit it
+    const response = await route(request, env);
+    for (const [name, value] of Object.entries(QUIET)) response.headers.set(name, value);
+    return response;
   },
 } satisfies ExportedHandler<Env>;
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const cors = corsHeaders(request.headers.get('origin'));
+  const url = new URL(request.url);
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: cors });
+  }
+  if (url.pathname === '/' && request.method === 'GET') {
+    return describe(request, cors);
+  }
+  // Browsers ask for /favicon.ico whether or not anything links to one, so answering is simply
+  // tidier than a 404 in the logs. The content type is what a browser goes on, not the
+  // extension, so one SVG serves both names.
+  if (url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg') {
+    return new Response(MARK_SVG, {
+      status: 200,
+      headers: {
+        ...cors,
+        'content-type': 'image/svg+xml',
+        'cache-control': 'public, max-age=86400',
+      },
+    });
+  }
+  if (url.pathname === '/robots.txt') {
+    return new Response('User-agent: *\nDisallow: /\n', {
+      status: 200,
+      headers: { ...cors, ...QUIET, 'content-type': 'text/plain; charset=utf-8' },
+    });
+  }
+  if (url.pathname !== '/generate') {
+    return problem(404, 'not found: only POST /generate exists here', cors);
+  }
+  if (request.method !== 'POST') {
+    return problem(405, 'POST only', cors);
+  }
+
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (declared > MAX_BODY_BYTES) {
+    return problem(413, 'that schema is larger than this service accepts', cors);
+  }
+
+  // Keyed on the caller, not the path: the point is to stop one client monopolising the single
+  // container instance, and every request lands on the same path anyway.
+  const { success } = await env.RATE_LIMIT.limit({
+    key: request.headers.get('cf-connecting-ip') ?? 'anonymous',
+  });
+  if (!success) {
+    return problem(429, 'too many requests — wait a moment and try again', cors);
+  }
+
+  const body = await request.text();
+  if (body.length > MAX_BODY_BYTES) {
+    return problem(413, 'that schema is larger than this service accepts', cors);
+  }
+
+  let response: Response;
+  try {
+    response = await getContainer(env.PROTOC, INSTANCE).fetch(
+      new Request('http://protocd/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      }),
+    );
+  } catch (error) {
+    // A container that will not start is this service's problem, not the caller's schema
+    return problem(502, `the protoc service is unavailable: ${String(error)}`, cors);
+  }
+
+  const result = new Response(response.body, response);
+  for (const [name, value] of Object.entries(cors)) result.headers.set(name, value);
+  result.headers.set('cache-control', 'no-store');
+  return result;
+}
 
 function corsHeaders(origin: string | null): Record<string, string> {
   const headers: Record<string, string> = {
