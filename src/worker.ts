@@ -44,6 +44,9 @@ const ALLOWED_ORIGINS = new Set([
 /** Vite serves the site on :5180 in development, but the port is not worth being precious about. */
 const LOCALHOST = /^http:\/\/localhost:\d+$/;
 
+/** This host supports one site; there is nothing here worth indexing or crawling. */
+const QUIET = { 'x-robots-tag': 'noindex, nofollow' };
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const cors = corsHeaders(request.headers.get('origin'));
@@ -54,6 +57,12 @@ export default {
     }
     if (url.pathname === '/' && request.method === 'GET') {
       return describe(request, cors);
+    }
+    if (url.pathname === '/robots.txt') {
+      return new Response('User-agent: *\nDisallow: /\n', {
+        status: 200,
+        headers: { ...cors, ...QUIET, 'content-type': 'text/plain; charset=utf-8' },
+      });
     }
     if (url.pathname !== '/generate') {
       return problem(404, 'not found: only POST /generate exists here', cors);
@@ -130,40 +139,24 @@ function json(status: number, body: unknown, cors: Record<string, string>): Resp
 }
 
 /**
- * Somebody will type the hostname into a browser; tell them what it is. Served from the Worker
- * rather than the container, so idle curiosity does not pay for a cold start.
+ * Somebody will type the hostname into a browser, so it should say what it belongs to — and
+ * nothing else. Documenting the endpoint here would only help whoever is not using it through the
+ * site. Served from the Worker rather than the container, so idle curiosity pays for no cold start.
  */
 function describe(request: Request, cors: Record<string, string>): Response {
-  const summary = {
-    service: 'protoc.protobuf-net.dev',
-    describes: 'runs protoc for the language targets protobuf-net cannot generate in the browser',
-    site: 'https://protobuf-net.dev',
-    source: 'https://github.com/protobuf-net/protoc.protobuf-net.dev',
-    endpoint: {
-      method: 'POST',
-      path: '/generate',
-      body: { language: 'cpp', files: { 'my.proto': '…' }, entry: ['my.proto'] },
-      languages: ['cpp', 'csharp', 'java', 'kotlin', 'objc', 'php', 'python', 'ruby'],
-    },
-  };
+  const headers = { ...cors, ...QUIET };
 
   if (!request.headers.get('accept')?.includes('text/html')) {
-    return json(200, summary, cors);
+    return new Response('Supports protobuf-net.dev.\n', {
+      status: 200,
+      headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' },
+    });
   }
   return new Response(
     `<!doctype html><meta charset="utf-8"><title>protoc.protobuf-net.dev</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;margin:6rem auto;max-width:42rem;padding:0 1rem}
-code,pre{font-family:ui-monospace,monospace}pre{background:#f4f4f5;padding:1rem;overflow:auto}
-@media(prefers-color-scheme:dark){body{background:#18181b;color:#e4e4e7}pre{background:#27272a}a{color:#7dd3fc}}</style>
-<h1>protoc.protobuf-net.dev</h1>
-<p>This host runs <code>protoc</code> for <a href="https://protobuf-net.dev">protobuf-net.dev</a> — the
-language targets Google's compiler provides and protobuf-net does not. C# and VB.NET are generated in
-the browser and never come near this service.</p>
-<pre>curl -s https://protoc.protobuf-net.dev/generate \\
-  -H 'content-type: application/json' \\
-  -d '{"language":"python","files":{"my.proto":"syntax=\\"proto3\\"; message P { string name = 1; }"},"entry":["my.proto"]}'</pre>
-<p>Languages: ${summary.endpoint.languages.join(', ')}.
-Source: <a href="${summary.source}">github.com/protobuf-net/protoc.protobuf-net.dev</a>.</p>`,
-    { status: 200, headers: { ...cors, 'content-type': 'text/html; charset=utf-8' } },
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:6rem auto;max-width:32rem;padding:0 1rem}
+@media(prefers-color-scheme:dark){body{background:#18181b;color:#e4e4e7}a{color:#7dd3fc}}</style>
+<p>Supports <a href="https://protobuf-net.dev">protobuf-net.dev</a>.</p>`,
+    { status: 200, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } },
   );
 }

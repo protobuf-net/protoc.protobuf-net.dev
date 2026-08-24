@@ -58,8 +58,11 @@ A schema that does not compile is a **200** with diagnostics and no files — it
 failure. `exception` carries anything that stopped the request being answered at all, and comes
 with a 4xx or 5xx. Diagnostics use the file names you sent, not paths on the server.
 
-`GET /` describes the service for anyone who types the hostname into a browser, and is served by
-the Worker without waking the container.
+`GET /` says only that the host supports protobuf-net.dev, and `robots.txt` disallows everything.
+Both are served by the Worker without waking the container. The endpoint is deliberately not
+documented there: this host exists for one site, and describing the API to a browser only helps
+whoever is not using it through that site. The description above is documentation for whoever
+maintains this, which is a different audience.
 
 ## Imports, and matching the browser
 
