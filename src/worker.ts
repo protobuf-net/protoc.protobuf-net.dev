@@ -1,4 +1,5 @@
 import { Container, getContainer } from '@cloudflare/containers';
+import { MARK_SVG } from './icon';
 
 /**
  * The rate limiting binding. Not described by @cloudflare/workers-types, so it is spelled out
@@ -57,6 +58,19 @@ export default {
     }
     if (url.pathname === '/' && request.method === 'GET') {
       return describe(request, cors);
+    }
+    // Browsers ask for /favicon.ico whether or not anything links to one, so answering is simply
+    // tidier than a 404 in the logs. The content type is what a browser goes on, not the
+    // extension, so one SVG serves both names.
+    if (url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg') {
+      return new Response(MARK_SVG, {
+        status: 200,
+        headers: {
+          ...cors,
+          'content-type': 'image/svg+xml',
+          'cache-control': 'public, max-age=86400',
+        },
+      });
     }
     if (url.pathname === '/robots.txt') {
       return new Response('User-agent: *\nDisallow: /\n', {
@@ -154,6 +168,7 @@ function describe(request: Request, cors: Record<string, string>): Response {
   }
   return new Response(
     `<!doctype html><meta charset="utf-8"><title>protoc.protobuf-net.dev</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:6rem auto;max-width:32rem;padding:0 1rem}
 @media(prefers-color-scheme:dark){body{background:#18181b;color:#e4e4e7}a{color:#7dd3fc}}</style>
 <p>Supports <a href="https://protobuf-net.dev">protobuf-net.dev</a>.</p>`,
