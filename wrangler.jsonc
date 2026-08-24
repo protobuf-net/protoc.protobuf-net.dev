@@ -10,15 +10,19 @@
   // on the same account.
   "routes": [{ "pattern": "protoc.protobuf-net.dev", "custom_domain": true }],
 
-  // basic is 1/4 vCPU and 1 GiB: protoc is a short burst of CPU on a schema measured in kilobytes,
-  // and the smaller lite instance makes a cold start noticeably slower for no useful saving.
+  // lite is 1/16 vCPU and 256 MiB, and measurement says that is enough: generating C++ from
+  // descriptor.proto — 61 KiB in, 2 MiB out, the largest schema this site offers as a sample —
+  // takes about a second and peaks at 46 MiB. A schema of ordinary size is done in milliseconds.
+  //
+  // max_instances is 1 because the Worker addresses one named instance anyway; making it the
+  // ceiling as well means a change to that routing cannot quietly multiply the bill.
   "containers": [
     {
       "class_name": "ProtocContainer",
       "image": "./container/Dockerfile",
       "image_build_context": "./container",
-      "instance_type": "basic",
-      "max_instances": 3
+      "instance_type": "lite",
+      "max_instances": 1
     }
   ],
 

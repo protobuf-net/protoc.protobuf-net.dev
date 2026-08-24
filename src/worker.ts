@@ -15,8 +15,12 @@ export interface Env {
 
 export class ProtocContainer extends Container<Env> {
   defaultPort = 8080;
-  /** Long enough that a session of edits stays warm; short enough that an idle day bills nothing. */
-  sleepAfter = '2m';
+  /**
+   * Billing runs while the container is awake, not while it is working, so this is the dial that
+   * decides the bill. A minute keeps a run of edits warm and costs an idle visitor nothing; the
+   * price is a second or two of cold start for anyone who pauses longer than that.
+   */
+  sleepAfter = '1m';
   /** protoc resolves every import from the request or from its own bundled well-known types. */
   enableInternet = false;
 }

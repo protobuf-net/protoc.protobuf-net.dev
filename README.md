@@ -23,8 +23,8 @@ the user picks one.
 A Worker cannot exec, but it can route to a container, so the split is not a design choice so much
 as the shape of the platform. The container is addressed as a single named instance: the work is
 stateless, so any instance would do, and pinning the name means one warm container rather than
-several idling at once. Cloudflare puts it to sleep after two minutes of inactivity, and starting
-it again takes a second or two.
+several idling at once. Cloudflare puts it to sleep after a minute of inactivity, and starting it
+again takes a second or two.
 
 ## The API
 
@@ -129,8 +129,25 @@ worth watching. Container deploys roll out gradually; `wrangler containers list`
 ### Cost
 
 Workers Paid ($5/month) is the floor, and it includes 25 GiB-hours of container memory a month.
-The instance is `basic` — ¼ vCPU, 1 GiB — which bills only while awake, so the shape of the cost is
-"minutes of use", not "hours of the day". An idle month costs nothing beyond the plan.
+
+Three settings decide whether it can ever be more than that, and all three are deliberately at
+their smallest useful value:
+
+| | | |
+| --- | --- | --- |
+| `instance_type` | `lite` | 1/16 vCPU, 256 MiB — what is billed while awake |
+| `max_instances` | 1 | the Worker pins one instance; this makes it a ceiling too |
+| `sleepAfter` | `1m` | in `src/worker.ts`, not the Wrangler config — it is a property of the container class |
+
+Memory bills on what is provisioned while the container is awake, so the worst case is not "lots of
+traffic" but "awake all month": about **$1.75** on top of the plan, and that needs a request at
+least once a minute, day and night. An idle month costs nothing beyond the plan.
+
+`lite` is a measured choice rather than a cautious one. Generating C++ from `descriptor.proto` —
+61 KiB in, 2 MiB out, the largest schema the site offers as a sample — takes about a second on
+1/16 vCPU and peaks at 46 MiB of the 256; three of those at once peak at 65 MiB. An ordinary schema
+is done in milliseconds. Four times the CPU would make the worst case a quarter-second and the
+common case no different, at four times the standing cost.
 
 ## Working on it
 
