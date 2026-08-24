@@ -113,8 +113,8 @@ Two repository secrets are needed:
 | `CLOUDFLARE_API_TOKEN` | Cloudflare dashboard → My Profile → API Tokens → Create Token → **Edit Cloudflare Workers** |
 | `CLOUDFLARE_ACCOUNT_ID` | Workers & Pages overview, right-hand column |
 
-If the image push is refused with a permissions error, add **Account → Containers → Edit** to the
-token; the Workers template covers the Worker itself and the registry has its own permission.
+The **Edit Cloudflare Workers** template already includes **Account → Containers → Edit**, which is
+what the image push needs, so the token needs no editing after it is created.
 
 ### The hostname
 
