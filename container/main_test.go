@@ -111,6 +111,44 @@ func TestGenerateEndToEnd(t *testing.T) {
 	}
 }
 
+// The site offers edition 2026 schemas, so the bundled protoc must accept them - and enforce what
+// 2026 changes, since a schema the site rejects should not compile here either.
+func TestGenerateEdition2026(t *testing.T) {
+	if _, err := os.Stat(protocPath); err != nil {
+		t.Skipf("no protoc at %s", protocPath)
+	}
+
+	valid := "edition = \"2026\";\npackage demo;\nexport message Parcel {\n  int32 weight_grams = 1;\n}\n"
+	response, status := generate(context.Background(), generateRequest{
+		Language: "csharp",
+		Files:    map[string]string{"my.proto": valid},
+		Entry:    []string{"my.proto"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("status %d, exception %q", status, response.Exception)
+	}
+	if len(response.Errors) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", response.Errors)
+	}
+	if len(response.Files) == 0 {
+		t.Fatal("generated nothing for an edition 2026 schema")
+	}
+
+	// STYLE2026: has_weight_grams beside weight_grams collides in other languages' generated code
+	colliding := "edition = \"2026\";\npackage demo;\nmessage Parcel {\n  int32 weight_grams = 1;\n  bool has_weight_grams = 2;\n}\n"
+	response, status = generate(context.Background(), generateRequest{
+		Language: "csharp",
+		Files:    map[string]string{"my.proto": colliding},
+		Entry:    []string{"my.proto"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("status %d, exception %q", status, response.Exception)
+	}
+	if len(response.Errors) == 0 {
+		t.Fatal("expected the 2026 naming collision to be reported")
+	}
+}
+
 func TestGenerateReportsSchemaErrors(t *testing.T) {
 	if _, err := os.Stat(protocPath); err != nil {
 		t.Skipf("no protoc at %s", protocPath)

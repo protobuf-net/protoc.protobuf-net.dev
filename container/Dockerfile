@@ -8,13 +8,13 @@ ARG DEBIAN_RELEASE=bookworm
 
 # Bumping protoc means bumping the checksum with it; the digest comes straight from the release
 # asset (gh api repos/protocolbuffers/protobuf/releases/tags/vNN --jq '.assets[].digest').
-ARG PROTOC_VERSION=36.0
-ARG PROTOC_SHA256=bc8211ce760bd43ee21ddc145d6d9dbaeeabae205267a79d9054a240e367d4b4
+ARG PROTOC_VERSION=37.1
+ARG PROTOC_SHA256=46f17ec11a31c78aee697c1e588924b8a3c85d72ffbd10690f6b617a331e4bd8
 
 # protobuf-net.dev resolves imports in the browser from the .proto corpus that
 # protobuf-net.Reflection embeds, so this service carries the same corpus: a schema that compiles
 # there should not fail here for want of an import. Bump this alongside the site's engine version.
-ARG PROTOBUF_NET_TAG=3.3.21
+ARG PROTOBUF_NET_TAG=3.4.56
 
 # alpine only builds the binary; CGO is off, so nothing musl-linked survives into the final image
 FROM golang:${GO_VERSION}-alpine AS build
